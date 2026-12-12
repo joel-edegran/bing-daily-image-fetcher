@@ -1,0 +1,15 @@
+# Local Apps Script and editor files
+.clasp.json
+.env
+*.local
+.vscode/
+.idea/
+
+# OS generated files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Build and temporary files
+dist/
+*.log
