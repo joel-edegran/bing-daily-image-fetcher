@@ -12,9 +12,9 @@ const BING_MARKETS = [
 const DEFAULT_DROPBOX_BASE_FOLDER = "/BingWallpapers";
 
 /**
- * Entry point for scheduled or manual execution. Fetches wallpapers across
- * configured Bing markets in priority order and skips images already seen
- * by motif within the same ISO week (both in memory and on Dropbox).
+ * Entry point for scheduled or manual execution. Collects unique Bing
+ * wallpapers across markets (first occurrence wins), indexes target Dropbox
+ * folders once, and uploads missing images and/or JSON metadata files.
  *
  * @return {Object} Execution summary counters.
  */
@@ -67,6 +67,48 @@ function runBingWallpaperSync() {
           `Failed normalizing item "${item.fileName || item.imageUrl}" (${market}): ${error.message}`
         );
       }
+    }
+  }
+
+  // Phase 2: Index existing Dropbox files once per target YYYY/MM folder.
+  const folderSnapshots = new Map();
+  for (const item of candidatesByMotif.values()) {
+    if (folderSnapshots.has(item.folderPath)) {
+      continue;
+    }
+
+    try {
+      const fileNames = listDropboxFolderFileNames(item.folderPath, accessToken);
+      folderSnapshots.set(item.folderPath, new Set(fileNames));
+    } catch (error) {
+      summary.errors += 1;
+      folderSnapshots.set(item.folderPath, null);
+      console.error(
+        `Failed to list Dropbox folder "${item.folderPath}": ${error.message}`
+      );
+    }
+  }
+
+  // Phase 3: Upload missing JPG and/or backfill missing JSON from archive span.
+  for (const item of candidatesByMotif.values()) {
+    const existingFiles = folderSnapshots.get(item.folderPath);
+    if (!existingFiles) {
+      continue;
+    }
+
+    try {
+      const result = processWallpaperItemWithSnapshot(item, existingFiles, accessToken);
+      summary.imagesUploaded += result.imagesUploaded;
+      summary.metadataUploaded += result.metadataUploaded;
+      if (result.skipped) {
+        summary.skipped += 1;
+        console.log(`Skipped existing files on Dropbox (${item.market}): ${item.imagePath}`);
+      }
+    } catch (error) {
+      summary.errors += 1;
+      console.error(
+        `Failed processing item "${item.fileName}" (${item.market}): ${error.message}`
+      );
     }
   }
 
@@ -203,6 +245,7 @@ function enrichWallpaperIdentity(wallpaperItem, baseFolder) {
     isoWeek: isoWeek,
     baseName: baseName,
     fileName: fileName,
+    metadataFileName: metadataFileName,
     folderPath: folderPath,
     imagePath: `${folderPath}/${fileName}`,
     metadataPath: `${folderPath}/${metadataFileName}`
@@ -322,16 +365,18 @@ function resolveImageExtension(sourceText) {
 }
 
 /**
- * Evaluates a single normalized wallpaper item against Dropbox and uploads
- * missing image and/or JSON metadata files.
+ * Evaluates a single normalized wallpaper item against the folder snapshot Set
+ * and uploads missing image and/or JSON metadata files.
  *
  * @param {Object} wallpaperItem
+ * @param {Set<string>} existingFiles
  * @param {string} accessToken
  * @return {Object}
  */
-function processWallpaperItem(wallpaperItem, accessToken) {
-  const imageExists = dropboxFileExists(wallpaperItem.imagePath, accessToken);
-  const metadataExists = dropboxFileExists(wallpaperItem.metadataPath, accessToken);
+function processWallpaperItemWithSnapshot(wallpaperItem, existingFiles, accessToken) {
+  const metadataFileName = wallpaperItem.metadataFileName || `${wallpaperItem.baseName}.json`;
+  const imageExists = existingFiles.has(wallpaperItem.fileName);
+  const metadataExists = existingFiles.has(metadataFileName);
 
   if (imageExists && metadataExists) {
     return {
@@ -341,19 +386,28 @@ function processWallpaperItem(wallpaperItem, accessToken) {
     };
   }
 
+  let imagesUploaded = 0;
+  let metadataUploaded = 0;
+
   if (!imageExists) {
     const imageBytes = downloadImageBytes(wallpaperItem.imageUrl);
     uploadBytesToDropbox(wallpaperItem.imagePath, imageBytes, accessToken);
+    existingFiles.add(wallpaperItem.fileName);
+    imagesUploaded = 1;
+    console.log(`Uploaded image: ${wallpaperItem.imagePath} (${wallpaperItem.market})`);
   }
 
   if (!metadataExists) {
     const jsonPayload = buildMetadataJsonPayload(wallpaperItem);
     uploadBytesToDropbox(wallpaperItem.metadataPath, jsonPayload, accessToken);
+    existingFiles.add(metadataFileName);
+    metadataUploaded = 1;
+    console.log(`Uploaded metadata: ${wallpaperItem.metadataPath} (${wallpaperItem.market})`);
   }
 
   return {
-    imagesUploaded: imageExists ? 0 : 1,
-    metadataUploaded: metadataExists ? 0 : 1,
+    imagesUploaded: imagesUploaded,
+    metadataUploaded: metadataUploaded,
     skipped: false
   };
 }
