@@ -21,8 +21,7 @@ const DEFAULT_DROPBOX_BASE_FOLDER = "/BingWallpapers";
 function runBingWallpaperSync() {
   const accessToken = getDropboxAccessToken();
   const baseFolder = getDropboxBaseFolder();
-  const seenWeekImageIds = new Set();
-  const indexedFolders = new Set();
+  const candidatesByMotif = new Map();
 
   const summary = {
     marketsProcessed: 0,
@@ -33,6 +32,7 @@ function runBingWallpaperSync() {
     errors: 0
   };
 
+  // Phase 1: Collect unique motifs in BING_MARKETS priority order.
   for (const market of BING_MARKETS) {
     summary.marketsProcessed += 1;
 
@@ -50,42 +50,21 @@ function runBingWallpaperSync() {
 
       try {
         const enrichedItem = enrichWallpaperIdentity(item, baseFolder);
-        ensureWeekFolderIndexed(
-          enrichedItem.folderPath,
-          enrichedItem.isoWeek,
-          accessToken,
-          indexedFolders,
-          seenWeekImageIds
-        );
+        const dedupKey = enrichedItem.imageId;
 
-        const weekDedupKey = `${enrichedItem.isoWeek}::${enrichedItem.imageId}`;
-        if (seenWeekImageIds.has(weekDedupKey)) {
+        if (candidatesByMotif.has(dedupKey)) {
           summary.skipped += 1;
           console.log(
-            `Skipped duplicate motif "${enrichedItem.imageId}" for week ${enrichedItem.isoWeek} (${market}): ${enrichedItem.fileName}`
+            `Skipped duplicate motif "${enrichedItem.imageId}" (${market}): ${enrichedItem.fileName}`
           );
           continue;
         }
 
-        const result = processWallpaperItem(enrichedItem, accessToken);
-        seenWeekImageIds.add(weekDedupKey);
-
-        if (result.imagesUploaded > 0) {
-          summary.imagesUploaded += result.imagesUploaded;
-          console.log(`Uploaded image: ${enrichedItem.imagePath} (${market})`);
-        }
-        if (result.metadataUploaded > 0) {
-          summary.metadataUploaded += result.metadataUploaded;
-          console.log(`Uploaded metadata: ${enrichedItem.metadataPath} (${market})`);
-        }
-        if (result.skipped) {
-          summary.skipped += 1;
-          console.log(`Skipped existing files on Dropbox (${market}): ${enrichedItem.imagePath}`);
-        }
+        candidatesByMotif.set(dedupKey, enrichedItem);
       } catch (error) {
         summary.errors += 1;
         console.error(
-          `Failed processing item "${item.fileName || item.imageUrl}" (${market}): ${error.message}`
+          `Failed normalizing item "${item.fileName || item.imageUrl}" (${market}): ${error.message}`
         );
       }
     }
@@ -107,39 +86,6 @@ function getDropboxBaseFolder() {
   const candidate = trimmed || DEFAULT_DROPBOX_BASE_FOLDER;
   const withLeadingSlash = candidate.startsWith("/") ? candidate : `/${candidate}`;
   return withLeadingSlash.replace(/\/+$/, "") || DEFAULT_DROPBOX_BASE_FOLDER;
-}
-
-/**
- * Indexes existing files in a target Dropbox YYYY/MM folder once per run and
- * records their extracted motif IDs for the item's ISO week.
- *
- * @param {string} folderPath
- * @param {string} isoWeek
- * @param {string} accessToken
- * @param {Set<string>} indexedFolders
- * @param {Set<string>} seenWeekImageIds
- */
-function ensureWeekFolderIndexed(
-  folderPath,
-  isoWeek,
-  accessToken,
-  indexedFolders,
-  seenWeekImageIds
-) {
-  const indexKey = `${isoWeek}::${folderPath}`;
-  if (indexedFolders.has(indexKey)) {
-    return;
-  }
-
-  const fileNames = listDropboxFolderFileNames(folderPath, accessToken);
-  for (const fileName of fileNames) {
-    const existingId = extractImageId(fileName);
-    if (existingId) {
-      seenWeekImageIds.add(`${isoWeek}::${existingId}`);
-    }
-  }
-
-  indexedFolders.add(indexKey);
 }
 
 /**
