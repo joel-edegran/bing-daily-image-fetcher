@@ -5,7 +5,14 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "esbuild src/entry.ts --bundle --format=iife --global-name=AppBundle --outfile=dist/Code.gs && node -e \"require('fs').copyFileSync('appsscript.json','dist/appsscript.json')\"",
-    "push": "pnpm run build && clasp push"
+    "login": "clasp login",
+    "status": "clasp status",
+    "push": "pnpm run build && clasp push",
+    "pull": "clasp pull",
+    "logs": "clasp logs",
+    "open": "clasp open",
+    "versions": "clasp versions",
+    "deployments": "clasp deployments"
   },
   "devDependencies": {
     "@google/clasp": "3.4.1",

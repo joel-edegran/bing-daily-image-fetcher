@@ -13,3 +13,4 @@ Desktop.ini
 # Build and temporary files
 dist/
 *.log
+node_modules
