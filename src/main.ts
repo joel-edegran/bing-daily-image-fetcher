@@ -7,23 +7,81 @@ const BING_MARKETS = [
   "pt-BR",
   "en-IN",
   "zh-CN"
-];
+] as const;
 
 const DEFAULT_DROPBOX_BASE_FOLDER = "/BingWallpapers";
+
+export interface SyncSummary {
+  marketsProcessed: number;
+  itemsEvaluated: number;
+  imagesUploaded: number;
+  metadataUploaded: number;
+  skipped: number;
+  errors: number;
+}
+
+interface WallpaperItem {
+  market?: string;
+  fileName?: string;
+  imageUrl?: string;
+  imagePath?: string;
+  metadataPath?: string;
+  baseName?: string;
+  startDate?: string;
+  [key: string]: unknown;
+}
+
+interface EnrichedWallpaperItem extends WallpaperItem {
+  imageId: string;
+  isoWeek: string;
+  baseName: string;
+  fileName: string;
+  metadataFileName: string;
+  folderPath: string;
+  imagePath: string;
+  metadataPath: string;
+}
+
+interface ProcessResult {
+  imagesUploaded: number;
+  metadataUploaded: number;
+  skipped: boolean;
+}
+
+interface DropboxListEntry {
+  [".tag"]?: string;
+  name?: string;
+}
+
+interface DropboxListResponse {
+  entries?: DropboxListEntry[];
+  has_more?: boolean;
+  cursor?: string;
+}
+
+declare function getDropboxAccessToken(): string;
+declare function fetchBingWallpapers(market: string): WallpaperItem[];
+declare function downloadImageBytes(
+  imageUrl: string | undefined
+): GoogleAppsScript.Base.Blob | string | number[] | GoogleAppsScript.Byte[];
+declare function uploadBytesToDropbox(
+  path: string,
+  payload: unknown,
+  accessToken: string
+): void;
+declare function buildMetadataJsonPayload(item: EnrichedWallpaperItem): string;
 
 /**
  * Entry point for scheduled or manual execution. Collects unique Bing
  * wallpapers across markets (first occurrence wins), indexes target Dropbox
  * folders once, and uploads missing images and/or JSON metadata files.
- *
- * @return {Object} Execution summary counters.
  */
-function runBingWallpaperSync() {
+export function runBingWallpaperSync(): SyncSummary {
   const accessToken = getDropboxAccessToken();
   const baseFolder = getDropboxBaseFolder();
-  const candidatesByMotif = new Map();
+  const candidatesByMotif = new Map<string, EnrichedWallpaperItem>();
 
-  const summary = {
+  const summary: SyncSummary = {
     marketsProcessed: 0,
     itemsEvaluated: 0,
     imagesUploaded: 0,
@@ -32,16 +90,15 @@ function runBingWallpaperSync() {
     errors: 0
   };
 
-  // Phase 1: Collect unique motifs in BING_MARKETS priority order.
   for (const market of BING_MARKETS) {
     summary.marketsProcessed += 1;
 
-    let wallpapers = [];
+    let wallpapers: WallpaperItem[] = [];
     try {
       wallpapers = fetchBingWallpapers(market);
     } catch (error) {
       summary.errors += 1;
-      console.error(`Failed to fetch wallpapers for market "${market}": ${error.message}`);
+      console.error(`Failed to fetch wallpapers for market "${market}": ${getErrorMessage(error)}`);
       continue;
     }
 
@@ -64,14 +121,13 @@ function runBingWallpaperSync() {
       } catch (error) {
         summary.errors += 1;
         console.error(
-          `Failed normalizing item "${item.fileName || item.imageUrl}" (${market}): ${error.message}`
+          `Failed normalizing item "${item.fileName || item.imageUrl}" (${market}): ${getErrorMessage(error)}`
         );
       }
     }
   }
 
-  // Phase 2: Index existing Dropbox files once per target YYYY/MM folder.
-  const folderSnapshots = new Map();
+  const folderSnapshots = new Map<string, Set<string> | null>();
   for (const item of candidatesByMotif.values()) {
     if (folderSnapshots.has(item.folderPath)) {
       continue;
@@ -84,12 +140,11 @@ function runBingWallpaperSync() {
       summary.errors += 1;
       folderSnapshots.set(item.folderPath, null);
       console.error(
-        `Failed to list Dropbox folder "${item.folderPath}": ${error.message}`
+        `Failed to list Dropbox folder "${item.folderPath}": ${getErrorMessage(error)}`
       );
     }
   }
 
-  // Phase 3: Upload missing JPG and/or backfill missing JSON from archive span.
   for (const item of candidatesByMotif.values()) {
     const existingFiles = folderSnapshots.get(item.folderPath);
     if (!existingFiles) {
@@ -107,7 +162,7 @@ function runBingWallpaperSync() {
     } catch (error) {
       summary.errors += 1;
       console.error(
-        `Failed processing item "${item.fileName}" (${item.market}): ${error.message}`
+        `Failed processing item "${item.fileName}" (${item.market}): ${getErrorMessage(error)}`
       );
     }
   }
@@ -116,13 +171,14 @@ function runBingWallpaperSync() {
   return summary;
 }
 
-/**
- * Resolves the Dropbox base folder from Script Properties, falling back to
- * DEFAULT_DROPBOX_BASE_FOLDER ("/BingWallpapers").
- *
- * @return {string}
- */
-function getDropboxBaseFolder() {
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+  return String(error);
+}
+
+function getDropboxBaseFolder(): string {
   const rawValue = PropertiesService.getScriptProperties().getProperty("DROPBOX_BASE_FOLDER");
   const trimmed = String(rawValue || "").trim();
   const candidate = trimmed || DEFAULT_DROPBOX_BASE_FOLDER;
@@ -130,17 +186,8 @@ function getDropboxBaseFolder() {
   return withLeadingSlash.replace(/\/+$/, "") || DEFAULT_DROPBOX_BASE_FOLDER;
 }
 
-/**
- * Lists file names in a Dropbox folder using files/list_folder and
- * files/list_folder/continue. Returns an empty array if the folder does not
- * exist yet.
- *
- * @param {string} folderPath
- * @param {string} accessToken
- * @return {string[]}
- */
-function listDropboxFolderFileNames(folderPath, accessToken) {
-  const fileNames = [];
+function listDropboxFolderFileNames(folderPath: string, accessToken: string): string[] {
+  const fileNames: string[] = [];
   let response = UrlFetchApp.fetch("https://api.dropboxapi.com/2/files/list_folder", {
     method: "post",
     contentType: "application/json",
@@ -167,7 +214,7 @@ function listDropboxFolderFileNames(folderPath, accessToken) {
     );
   }
 
-  let data = JSON.parse(responseText);
+  let data = JSON.parse(responseText) as DropboxListResponse;
   collectFileNamesFromEntries(data.entries, fileNames);
 
   while (data.has_more && data.cursor) {
@@ -192,20 +239,17 @@ function listDropboxFolderFileNames(folderPath, accessToken) {
       );
     }
 
-    data = JSON.parse(responseText);
+    data = JSON.parse(responseText) as DropboxListResponse;
     collectFileNamesFromEntries(data.entries, fileNames);
   }
 
   return fileNames;
 }
 
-/**
- * Appends file entry names from a Dropbox list_folder payload.
- *
- * @param {Array<Object>} entries
- * @param {string[]} targetNames
- */
-function collectFileNamesFromEntries(entries, targetNames) {
+function collectFileNamesFromEntries(
+  entries: DropboxListEntry[] | undefined,
+  targetNames: string[]
+): void {
   if (!Array.isArray(entries)) {
     return;
   }
@@ -217,15 +261,10 @@ function collectFileNamesFromEntries(entries, targetNames) {
   }
 }
 
-/**
- * Extracts motif identifier, ISO week, base name, and Dropbox paths
- * under <baseFolder>/YYYY/MM/.
- *
- * @param {Object} wallpaperItem
- * @param {string} baseFolder
- * @return {Object}
- */
-function enrichWallpaperIdentity(wallpaperItem, baseFolder) {
+function enrichWallpaperIdentity(
+  wallpaperItem: WallpaperItem,
+  baseFolder: string
+): EnrichedWallpaperItem {
   const cleanBase = String(baseFolder || DEFAULT_DROPBOX_BASE_FOLDER).replace(/\/+$/, "");
   const sourceText = String(
     wallpaperItem.fileName || wallpaperItem.imageUrl || wallpaperItem.imagePath || ""
@@ -241,28 +280,19 @@ function enrichWallpaperIdentity(wallpaperItem, baseFolder) {
 
   return {
     ...wallpaperItem,
-    imageId: imageId,
-    isoWeek: isoWeek,
-    baseName: baseName,
-    fileName: fileName,
-    metadataFileName: metadataFileName,
-    folderPath: folderPath,
+    imageId,
+    isoWeek,
+    baseName,
+    fileName,
+    metadataFileName,
+    folderPath,
     imagePath: `${folderPath}/${fileName}`,
     metadataPath: `${folderPath}/${metadataFileName}`
   };
 }
 
-/**
- * Extracts the normalized motif name from an OHR filename (for example,
- * "OHR.BlueDanube_DE-DE4416388051_1920x1080.jpg" -> "bluedanube"), with
- * fallback to digits or normalized base name.
- *
- * @param {string} sourceText
- * @param {string} [fallbackBaseName]
- * @return {string}
- */
-function extractImageId(sourceText, fallbackBaseName) {
-  const cleanName = sourceText.split("?")[0].split("/").pop();
+function extractImageId(sourceText: string, fallbackBaseName?: string): string {
+  const cleanName = sourceText.split("?")[0].split("/").pop() || "";
   const ohrMatch = cleanName.match(/^OHR\.([^_]+)/i);
   if (ohrMatch && ohrMatch[1]) {
     return ohrMatch[1].toLowerCase();
@@ -278,15 +308,8 @@ function extractImageId(sourceText, fallbackBaseName) {
   return motifSource.replace(/[_-](?:1920x1080|UHD|uhd).*$/i, "").toLowerCase();
 }
 
-/**
- * Computes ISO-8601 week string (for example, "2026-W50") from YYYYMMDD
- * or current UTC date.
- *
- * @param {string} [startDateStr]
- * @return {string}
- */
-function computeIsoWeek(startDateStr) {
-  let dateObj;
+function computeIsoWeek(startDateStr?: string): string {
+  let dateObj: Date;
   const raw = String(startDateStr || "");
   if (/^\d{8}$/.test(raw)) {
     const year = Number(raw.slice(0, 4));
@@ -302,18 +325,12 @@ function computeIsoWeek(startDateStr) {
   dateObj.setUTCDate(dateObj.getUTCDate() + 4 - dayNum);
   const weekYear = dateObj.getUTCFullYear();
   const yearStart = new Date(Date.UTC(weekYear, 0, 1));
-  const weekNo = Math.ceil((((dateObj - yearStart) / 86400000) + 1) / 7);
+  const weekNo = Math.ceil(((dateObj.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
 
   return `${weekYear}-W${String(weekNo).padStart(2, "0")}`;
 }
 
-/**
- * Extracts YYYY/MM from existing paths or startDate.
- *
- * @param {Object} wallpaperItem
- * @return {string}
- */
-function extractYearMonthPath(wallpaperItem) {
+function extractYearMonthPath(wallpaperItem: WallpaperItem): string {
   const sourcePath = wallpaperItem.imagePath || wallpaperItem.metadataPath || "";
   const match = sourcePath.match(/\/(\d{4})\/(\d{2})\//);
   if (match) {
@@ -331,30 +348,20 @@ function extractYearMonthPath(wallpaperItem) {
   return `${year}/${month}`;
 }
 
-/**
- * Resolves the file base name without extension.
- *
- * @param {Object} wallpaperItem
- * @param {string} sourceText
- * @param {string} imageId
- * @return {string}
- */
-function resolveBaseName(wallpaperItem, sourceText, imageId) {
+function resolveBaseName(
+  wallpaperItem: WallpaperItem,
+  sourceText: string,
+  imageId: string
+): string {
   if (wallpaperItem.baseName) {
     return String(wallpaperItem.baseName);
   }
-  const lastSegment = sourceText.split("?")[0].split("/").pop();
+  const lastSegment = sourceText.split("?")[0].split("/").pop() || "";
   const stripped = lastSegment.replace(/\.(jpg|jpeg|webp|png|json)$/i, "");
   return stripped || imageId;
 }
 
-/**
- * Resolves image file extension, preferring .jpg or .webp when present.
- *
- * @param {string} sourceText
- * @return {string}
- */
-function resolveImageExtension(sourceText) {
+function resolveImageExtension(sourceText: string): string {
   const cleanText = sourceText.split("?")[0];
   const extMatch = cleanText.match(/\.(jpg|jpeg|webp)$/i);
   if (extMatch) {
@@ -364,16 +371,11 @@ function resolveImageExtension(sourceText) {
   return ".jpg";
 }
 
-/**
- * Evaluates a single normalized wallpaper item against the folder snapshot Set
- * and uploads missing image and/or JSON metadata files.
- *
- * @param {Object} wallpaperItem
- * @param {Set<string>} existingFiles
- * @param {string} accessToken
- * @return {Object}
- */
-function processWallpaperItemWithSnapshot(wallpaperItem, existingFiles, accessToken) {
+function processWallpaperItemWithSnapshot(
+  wallpaperItem: EnrichedWallpaperItem,
+  existingFiles: Set<string>,
+  accessToken: string
+): ProcessResult {
   const metadataFileName = wallpaperItem.metadataFileName || `${wallpaperItem.baseName}.json`;
   const imageExists = existingFiles.has(wallpaperItem.fileName);
   const metadataExists = existingFiles.has(metadataFileName);
@@ -406,8 +408,8 @@ function processWallpaperItemWithSnapshot(wallpaperItem, existingFiles, accessTo
   }
 
   return {
-    imagesUploaded: imagesUploaded,
-    metadataUploaded: metadataUploaded,
+    imagesUploaded,
+    metadataUploaded,
     skipped: false
   };
 }
