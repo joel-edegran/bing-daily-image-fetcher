@@ -26,6 +26,7 @@ const BING_MARKETS = [
 ] as const;
 
 const DEFAULT_DROPBOX_BASE_FOLDER = "/BingWallpapers";
+const DROPBOX_BASE_FOLDER_PROPERTY_KEY = "DROPBOX_BASE_FOLDER";
 
 export interface SyncSummary {
   marketsProcessed: number;
@@ -34,6 +35,14 @@ export interface SyncSummary {
   metadataUploaded: number;
   skipped: number;
   errors: number;
+}
+
+export interface SyncIoAdapters {
+  getScriptProperty: (key: string) => string | null;
+  fetchUrl: (
+    url: string,
+    params: GoogleAppsScript.URL_Fetch.URLFetchRequestOptions
+  ) => GoogleAppsScript.URL_Fetch.HTTPResponse;
 }
 
 interface EnrichedWallpaperItem extends BingWallpaperItem {
@@ -49,13 +58,23 @@ interface ProcessResult {
 }
 
 /**
- * Entry point for scheduled or manual execution. Collects unique Bing
- * wallpapers across markets (first occurrence wins), indexes target Dropbox
- * folders once, and uploads missing images and/or JSON metadata files.
+ * Entry point for scheduled or manual execution using default Apps Script globals.
  */
 export function runBingWallpaperSync(): SyncSummary {
+  return runBingWallpaperSyncWithIO({
+    getScriptProperty: (key: string): string | null =>
+      PropertiesService.getScriptProperties().getProperty(key),
+    fetchUrl: (url: string, params: GoogleAppsScript.URL_Fetch.URLFetchRequestOptions) =>
+      UrlFetchApp.fetch(url, params)
+  });
+}
+
+/**
+ * Orchestrates Bing wallpaper synchronization against injected IO adapters.
+ */
+export function runBingWallpaperSyncWithIO(adapters: SyncIoAdapters): SyncSummary {
   const accessToken = getDropboxAccessToken();
-  const baseFolder = getDropboxBaseFolder();
+  const baseFolder = resolveDropboxBaseFolder(adapters.getScriptProperty);
   const candidatesByMotif = new Map<string, EnrichedWallpaperItem>();
 
   const summary: SyncSummary = {
@@ -155,8 +174,8 @@ function getErrorMessage(error: unknown): string {
   return String(error);
 }
 
-function getDropboxBaseFolder(): string {
-  const rawValue = PropertiesService.getScriptProperties().getProperty("DROPBOX_BASE_FOLDER");
+function resolveDropboxBaseFolder(getScriptProperty: (key: string) => string | null): string {
+  const rawValue = getScriptProperty(DROPBOX_BASE_FOLDER_PROPERTY_KEY);
   const trimmedValue = String(rawValue ?? "").trim();
   const candidatePath = trimmedValue || DEFAULT_DROPBOX_BASE_FOLDER;
   const normalizedPath = candidatePath.startsWith("/") ? candidatePath : `/${candidatePath}`;
