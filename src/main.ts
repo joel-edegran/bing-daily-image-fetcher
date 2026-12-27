@@ -87,9 +87,9 @@ export function runBingWallpaperSync(): SyncSummary {
 
       try {
         const enrichedItem = enrichWallpaperIdentity(item, baseFolder);
-        const dedupKey = enrichedItem.imageId;
+        const deduplicationKey = enrichedItem.imageId;
 
-        if (candidatesByMotif.has(dedupKey)) {
+        if (candidatesByMotif.has(deduplicationKey)) {
           summary.skipped += 1;
           console.log(
             `Skipped duplicate motif "${enrichedItem.imageId}" (${market}): ${enrichedItem.fileName}`
@@ -97,7 +97,7 @@ export function runBingWallpaperSync(): SyncSummary {
           continue;
         }
 
-        candidatesByMotif.set(dedupKey, enrichedItem);
+        candidatesByMotif.set(deduplicationKey, enrichedItem);
       } catch (error) {
         summary.errors += 1;
         console.error(
@@ -160,10 +160,10 @@ function getErrorMessage(error: unknown): string {
 
 function getDropboxBaseFolder(): string {
   const rawValue = PropertiesService.getScriptProperties().getProperty("DROPBOX_BASE_FOLDER");
-  const trimmed = String(rawValue || "").trim();
-  const candidate = trimmed || DEFAULT_DROPBOX_BASE_FOLDER;
-  const withLeadingSlash = candidate.startsWith("/") ? candidate : `/${candidate}`;
-  return withLeadingSlash.replace(/\/+$/, "") || DEFAULT_DROPBOX_BASE_FOLDER;
+  const trimmedValue = String(rawValue ?? "").trim();
+  const candidatePath = trimmedValue || DEFAULT_DROPBOX_BASE_FOLDER;
+  const normalizedPath = candidatePath.startsWith("/") ? candidatePath : `/${candidatePath}`;
+  return normalizedPath.replace(/\/+$/, "") || DEFAULT_DROPBOX_BASE_FOLDER;
 }
 
 function listDropboxFolderFileNames(folderPath: string, accessToken: string): string[] {
@@ -194,10 +194,10 @@ function listDropboxFolderFileNames(folderPath: string, accessToken: string): st
     );
   }
 
-  let data = JSON.parse(responseText) as DropboxListResponse;
-  collectFileNamesFromEntries(data.entries, fileNames);
+  let listingData = JSON.parse(responseText) as DropboxListResponse;
+  collectFileNamesFromEntries(listingData.entries, fileNames);
 
-  while (data.has_more && data.cursor) {
+  while (listingData.has_more && listingData.cursor) {
     response = UrlFetchApp.fetch("https://api.dropboxapi.com/2/files/list_folder/continue", {
       method: "post",
       contentType: "application/json",
@@ -205,7 +205,7 @@ function listDropboxFolderFileNames(folderPath: string, accessToken: string): st
         Authorization: `Bearer ${accessToken}`
       },
       payload: JSON.stringify({
-        cursor: data.cursor
+        cursor: listingData.cursor
       }),
       muteHttpExceptions: true
     });
@@ -219,8 +219,8 @@ function listDropboxFolderFileNames(folderPath: string, accessToken: string): st
       );
     }
 
-    data = JSON.parse(responseText) as DropboxListResponse;
-    collectFileNamesFromEntries(data.entries, fileNames);
+    listingData = JSON.parse(responseText) as DropboxListResponse;
+    collectFileNamesFromEntries(listingData.entries, fileNames);
   }
 
   return fileNames;
@@ -245,17 +245,17 @@ function enrichWallpaperIdentity(
   wallpaperItem: BingWallpaperItem,
   baseFolder: string
 ): EnrichedWallpaperItem {
-  const cleanBase = String(baseFolder || DEFAULT_DROPBOX_BASE_FOLDER).replace(/\/+$/, "");
+  const cleanBaseFolder = String(baseFolder || DEFAULT_DROPBOX_BASE_FOLDER).replace(/\/+$/, "");
   const sourceText = String(
     wallpaperItem.fileName || wallpaperItem.imageUrl || wallpaperItem.imagePath || ""
   );
   const yearMonthPath = extractYearMonthPath(wallpaperItem);
-  const folderPath = `${cleanBase}/${yearMonthPath}`;
+  const folderPath = `${cleanBaseFolder}/${yearMonthPath}`;
   const isoWeek = computeIsoWeek(wallpaperItem.startDate);
   const imageId = extractImageId(sourceText, wallpaperItem.baseName);
   const baseName = resolveBaseName(wallpaperItem, sourceText, imageId);
-  const extension = resolveImageExtension(sourceText);
-  const fileName = `${baseName}${extension}`;
+  const fileExtension = resolveImageExtension(sourceText);
+  const fileName = `${baseName}${fileExtension}`;
   const metadataFileName = `${baseName}.json`;
 
   return {
@@ -272,15 +272,15 @@ function enrichWallpaperIdentity(
 }
 
 function extractImageId(sourceText: string, fallbackBaseName?: string): string {
-  const cleanName = sourceText.split("?")[0].split("/").pop() || "";
+  const cleanName = sourceText.split("?")[0].split("/").pop() ?? "";
   const ohrMatch = cleanName.match(/^OHR\.([^_]+)/i);
-  if (ohrMatch && ohrMatch[1]) {
+  if (ohrMatch?.[1]) {
     return ohrMatch[1].toLowerCase();
   }
 
-  const anyLongDigits = cleanName.match(/(\d{8,})/);
-  if (anyLongDigits && anyLongDigits[1]) {
-    return anyLongDigits[1];
+  const longDigitsMatch = cleanName.match(/(\d{8,})/);
+  if (longDigitsMatch?.[1]) {
+    return longDigitsMatch[1];
   }
 
   const motifSource =
@@ -289,37 +289,37 @@ function extractImageId(sourceText: string, fallbackBaseName?: string): string {
 }
 
 function computeIsoWeek(startDateStr?: string): string {
-  let dateObj: Date;
-  const raw = String(startDateStr || "");
-  if (/^\d{8}$/.test(raw)) {
-    const year = Number(raw.slice(0, 4));
-    const month = Number(raw.slice(4, 6)) - 1;
-    const day = Number(raw.slice(6, 8));
-    dateObj = new Date(Date.UTC(year, month, day));
+  let dateObject: Date;
+  const rawDate = String(startDateStr ?? "");
+  if (/^\d{8}$/.test(rawDate)) {
+    const year = Number(rawDate.slice(0, 4));
+    const month = Number(rawDate.slice(4, 6)) - 1;
+    const day = Number(rawDate.slice(6, 8));
+    dateObject = new Date(Date.UTC(year, month, day));
   } else {
     const now = new Date();
-    dateObj = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    dateObject = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   }
 
-  const dayNum = dateObj.getUTCDay() || 7;
-  dateObj.setUTCDate(dateObj.getUTCDate() + 4 - dayNum);
-  const weekYear = dateObj.getUTCFullYear();
+  const dayNumber = dateObject.getUTCDay() || 7;
+  dateObject.setUTCDate(dateObject.getUTCDate() + 4 - dayNumber);
+  const weekYear = dateObject.getUTCFullYear();
   const yearStart = new Date(Date.UTC(weekYear, 0, 1));
-  const weekNo = Math.ceil(((dateObj.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  const weekNumber = Math.ceil(((dateObject.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
 
-  return `${weekYear}-W${String(weekNo).padStart(2, "0")}`;
+  return `${weekYear}-W${String(weekNumber).padStart(2, "0")}`;
 }
 
 function extractYearMonthPath(wallpaperItem: BingWallpaperItem): string {
   const sourcePath = wallpaperItem.imagePath || wallpaperItem.metadataPath || "";
-  const match = sourcePath.match(/\/(\d{4})\/(\d{2})\//);
-  if (match) {
-    return `${match[1]}/${match[2]}`;
+  const pathMatch = sourcePath.match(/\/(\d{4})\/(\d{2})\//);
+  if (pathMatch) {
+    return `${pathMatch[1]}/${pathMatch[2]}`;
   }
 
-  const dateStr = String(wallpaperItem.startDate || "");
-  if (/^\d{8}$/.test(dateStr)) {
-    return `${dateStr.slice(0, 4)}/${dateStr.slice(4, 6)}`;
+  const dateText = String(wallpaperItem.startDate ?? "");
+  if (/^\d{8}$/.test(dateText)) {
+    return `${dateText.slice(0, 4)}/${dateText.slice(4, 6)}`;
   }
 
   const now = new Date();
@@ -336,16 +336,16 @@ function resolveBaseName(
   if (wallpaperItem.baseName) {
     return String(wallpaperItem.baseName);
   }
-  const lastSegment = sourceText.split("?")[0].split("/").pop() || "";
-  const stripped = lastSegment.replace(/\.(jpg|jpeg|webp|png|json)$/i, "");
-  return stripped || imageId;
+  const lastSegment = sourceText.split("?")[0].split("/").pop() ?? "";
+  const strippedName = lastSegment.replace(/\.(jpg|jpeg|webp|png|json)$/i, "");
+  return strippedName || imageId;
 }
 
 function resolveImageExtension(sourceText: string): string {
   const cleanText = sourceText.split("?")[0];
-  const extMatch = cleanText.match(/\.(jpg|jpeg|webp)$/i);
-  if (extMatch) {
-    const normalized = extMatch[1].toLowerCase();
+  const extensionMatch = cleanText.match(/\.(jpg|jpeg|webp)$/i);
+  if (extensionMatch) {
+    const normalized = extensionMatch[1].toLowerCase();
     return normalized === "jpeg" ? ".jpg" : `.${normalized}`;
   }
   return ".jpg";

@@ -48,27 +48,27 @@ export function fetchBingWallpapers(market: string): BingWallpaperItem[] {
   }
 
   const payload = JSON.parse(response.getContentText()) as BingArchiveResponse;
-  const images = Array.isArray(payload.images) ? payload.images : [];
-  const items: BingWallpaperItem[] = [];
+  const archiveImages = Array.isArray(payload.images) ? payload.images : [];
+  const wallpaperItems: BingWallpaperItem[] = [];
 
-  for (const image of images) {
-    const normalized = buildWallpaperItem(market, image);
-    if (!normalized) {
+  for (const archiveImage of archiveImages) {
+    const normalizedItem = buildWallpaperItem(market, archiveImage);
+    if (!normalizedItem) {
       continue;
     }
 
-    items.push(normalized);
+    wallpaperItems.push(normalizedItem);
   }
 
-  return items;
+  return wallpaperItems;
 }
 
-function buildWallpaperItem(market: string, image: BingArchiveImage): BingWallpaperItem | null {
-  if (!image?.startdate) {
+function buildWallpaperItem(market: string, archiveImage: BingArchiveImage): BingWallpaperItem | null {
+  if (!archiveImage?.startdate) {
     return null;
   }
 
-  const imageUrl = selectPreferredImageUrl(image);
+  const imageUrl = selectPreferredImageUrl(archiveImage);
   if (!imageUrl) {
     return null;
   }
@@ -78,71 +78,71 @@ function buildWallpaperItem(market: string, image: BingArchiveImage): BingWallpa
     return null;
   }
 
-  const folderPath = buildMonthlyFolderPath(image.startdate);
+  const folderPath = buildMonthlyFolderPath(archiveImage.startdate);
   const baseName = stripFileExtension(fileName);
 
   return {
     market,
-    startDate: image.startdate,
+    startDate: archiveImage.startdate,
     fileName,
     baseName,
     folderPath,
     imagePath: `${folderPath}/${fileName}`,
     metadataPath: `${folderPath}/${baseName}.json`,
     imageUrl,
-    metadata: image
+    metadata: archiveImage
   };
 }
 
-function selectPreferredImageUrl(image: BingArchiveImage): string {
-  const candidates = buildImageUrlCandidates(image);
-  if (candidates.length === 0) {
+function selectPreferredImageUrl(archiveImage: BingArchiveImage): string {
+  const candidateUrls = buildImageUrlCandidates(archiveImage);
+  if (candidateUrls.length === 0) {
     return "";
   }
 
-  for (const candidateUrl of candidates) {
-    if (isJpegUrl(candidateUrl) && isUrlReachable(candidateUrl)) {
+  for (const candidateUrl of candidateUrls) {
+    if (hasJpegExtension(candidateUrl) && isUrlReachable(candidateUrl)) {
       return candidateUrl;
     }
   }
 
-  return candidates[0];
+  return candidateUrls[0];
 }
 
-function buildImageUrlCandidates(image: BingArchiveImage): string[] {
-  const candidates: string[] = [];
+function buildImageUrlCandidates(archiveImage: BingArchiveImage): string[] {
+  const candidateUrls: string[] = [];
 
-  if (image.urlbase) {
-    const base = normalizeBingUrl(image.urlbase);
-    candidates.push(`${base}_${DEFAULT_WALLPAPER_RESOLUTION}.jpg`);
+  if (archiveImage.urlbase) {
+    const normalizedBase = normalizeBingUrl(archiveImage.urlbase);
+    candidateUrls.push(`${normalizedBase}_${DEFAULT_WALLPAPER_RESOLUTION}.jpg`);
   }
 
-  if (!image.url) {
-    return candidates;
+  if (!archiveImage.url) {
+    return candidateUrls;
   }
 
-  const resolvedUrl = normalizeBingUrl(image.url);
-  if (!candidates.includes(resolvedUrl)) {
-    candidates.push(resolvedUrl);
+  const resolvedUrl = normalizeBingUrl(archiveImage.url);
+  if (!candidateUrls.includes(resolvedUrl)) {
+    candidateUrls.push(resolvedUrl);
   }
 
-  if (!isWebpUrl(resolvedUrl)) {
-    return candidates;
+  if (!hasWebpExtension(resolvedUrl)) {
+    return candidateUrls;
   }
 
-  const jpgFallback = resolvedUrl.replace(/\.webp(\?|$|&)/i, ".jpg$1");
-  if (!candidates.includes(jpgFallback)) {
-    candidates.unshift(jpgFallback);
+  const jpegFallbackUrl = resolvedUrl.replace(/\.webp(\?|$|&)/i, ".jpg$1");
+  if (!candidateUrls.includes(jpegFallbackUrl)) {
+    candidateUrls.unshift(jpegFallbackUrl);
   }
 
-  return candidates;
+  return candidateUrls;
 }
 
-function isJpegUrl(url: string): boolean {
+function hasJpegExtension(url: string): boolean {
   return /\.jpe?g(\?|$|&)/i.test(url);
 }
 
-function isWebpUrl(url: string): boolean {
+function hasWebpExtension(url: string): boolean {
   return /\.webp(\?|$|&)/i.test(url);
 }
 
@@ -182,16 +182,16 @@ function extractBingFileName(imageUrl: string): string {
     ? decodeURIComponent(idMatch[1])
     : (imageUrl.split("/").pop() ?? "").split("?")[0];
 
-  const extMatch = rawName.match(/\.(jpe?g|webp)$/i);
-  if (!rawName || !extMatch || extMatch.index === undefined) {
+  const extensionMatch = rawName.match(/\.(jpe?g|webp)$/i);
+  if (!rawName || !extensionMatch || extensionMatch.index === undefined) {
     return "";
   }
 
-  const rawExt = extMatch[1].toLowerCase();
-  const ext = rawExt === "jpeg" ? "jpg" : rawExt;
-  const stem = rawName.slice(0, extMatch.index);
+  const normalizedExtension = extensionMatch[1].toLowerCase();
+  const fileExtension = normalizedExtension === "jpeg" ? "jpg" : normalizedExtension;
+  const stem = rawName.slice(0, extensionMatch.index);
 
-  return `${stem}.${ext}`;
+  return `${stem}.${fileExtension}`;
 }
 
 function buildMonthlyFolderPath(startDate: string): string {

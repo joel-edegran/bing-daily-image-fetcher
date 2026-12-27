@@ -47,7 +47,7 @@ export function dropboxFileExists(filePath: string, accessToken: string): boolea
 
 /**
  * Determines whether a wallpaper entry should be skipped because its target
- * image file already exists in Dropbox.
+ * image file already exists in Dropbox (normalized by bingClient.ts).
  */
 export function isWallpaperAlreadyInDropbox(
   wallpaperItem: BingWallpaperItem,
