@@ -1,3 +1,8 @@
+const HTTP_OK = 200;
+const HTTP_CONFLICT = 409;
+const DROPBOX_TOKEN_URL = "https://api.dropboxapi.com/oauth2/token";
+const DROPBOX_UPLOAD_URL = "https://content.dropboxapi.com/2/files/upload";
+
 export interface WallpaperMetadataPayload {
   market?: string;
   startDate?: string;
@@ -24,7 +29,7 @@ export function getDropboxAccessToken(): string {
     );
   }
 
-  const response = UrlFetchApp.fetch("https://api.dropboxapi.com/oauth2/token", {
+  const response = UrlFetchApp.fetch(DROPBOX_TOKEN_URL, {
     method: "post",
     payload: {
       grant_type: "refresh_token",
@@ -38,7 +43,7 @@ export function getDropboxAccessToken(): string {
   const statusCode = response.getResponseCode();
   const responseText = response.getContentText();
 
-  if (statusCode !== 200) {
+  if (statusCode !== HTTP_OK) {
     throw new Error(`Dropbox token refresh failed with HTTP ${statusCode}: ${responseText}`);
   }
 
@@ -66,7 +71,7 @@ export function downloadImageBytes(
   });
 
   const statusCode = response.getResponseCode();
-  if (statusCode !== 200) {
+  if (statusCode !== HTTP_OK) {
     throw new Error(`Failed to download image from "${imageUrl}" with HTTP ${statusCode}.`);
   }
 
@@ -95,7 +100,7 @@ export function uploadBytesToDropbox(
     mute: true
   });
 
-  const response = UrlFetchApp.fetch("https://content.dropboxapi.com/2/files/upload", {
+  const response = UrlFetchApp.fetch(DROPBOX_UPLOAD_URL, {
     method: "post",
     contentType: "application/octet-stream",
     headers: {
@@ -107,12 +112,12 @@ export function uploadBytesToDropbox(
   });
 
   const statusCode = response.getResponseCode();
-  if (statusCode === 200) {
+  if (statusCode === HTTP_OK) {
     return;
   }
 
   const responseText = response.getContentText();
-  if (statusCode === 409 && responseText && responseText.includes("conflict")) {
+  if (statusCode === HTTP_CONFLICT && responseText.includes("conflict")) {
     return;
   }
 
@@ -133,7 +138,7 @@ export function buildMetadataJsonPayload(wallpaperItem: WallpaperMetadataPayload
     imagePath: wallpaperItem.imagePath,
     metadataPath: wallpaperItem.metadataPath,
     imageUrl: wallpaperItem.imageUrl,
-    bingMetadata: wallpaperItem.metadata || {}
+    bingMetadata: wallpaperItem.metadata ?? {}
   };
 
   return JSON.stringify(document, null, 2);

@@ -1,5 +1,9 @@
 import { type BingWallpaperItem } from "./bingClient";
 
+const HTTP_OK = 200;
+const HTTP_CONFLICT = 409;
+const DROPBOX_METADATA_URL = "https://api.dropboxapi.com/2/files/get_metadata";
+
 /**
  * Checks whether a file already exists at the given Dropbox path.
  */
@@ -11,7 +15,7 @@ export function dropboxFileExists(filePath: string, accessToken: string): boolea
     throw new Error("Dropbox access token is required for existence check.");
   }
 
-  const response = UrlFetchApp.fetch("https://api.dropboxapi.com/2/files/get_metadata", {
+  const response = UrlFetchApp.fetch(DROPBOX_METADATA_URL, {
     method: "post",
     contentType: "application/json",
     headers: {
@@ -27,19 +31,17 @@ export function dropboxFileExists(filePath: string, accessToken: string): boolea
   });
 
   const statusCode = response.getResponseCode();
-  if (statusCode === 200) {
+  if (statusCode === HTTP_OK) {
     return true;
   }
 
-  if (statusCode === 409) {
-    const bodyText = response.getContentText();
-    if (bodyText && bodyText.includes("not_found")) {
-      return false;
-    }
+  const bodyText = response.getContentText();
+  if (statusCode === HTTP_CONFLICT && bodyText.includes("not_found")) {
+    return false;
   }
 
   throw new Error(
-    `Dropbox metadata check failed for "${filePath}" with HTTP ${statusCode}: ${response.getContentText()}`
+    `Dropbox metadata check failed for "${filePath}" with HTTP ${statusCode}: ${bodyText}`
   );
 }
 
@@ -51,7 +53,7 @@ export function isWallpaperAlreadyInDropbox(
   wallpaperItem: BingWallpaperItem,
   accessToken: string
 ): boolean {
-  if (!wallpaperItem || !wallpaperItem.imagePath) {
+  if (!wallpaperItem?.imagePath) {
     return false;
   }
 

@@ -1,3 +1,9 @@
+const HTTP_OK = 200;
+const BING_ARCHIVE_BASE_URL = "https://www.bing.com/HPImageArchive.aspx";
+const BING_ARCHIVE_ENTRY_COUNT = 8;
+const DEFAULT_WALLPAPER_RESOLUTION = "1920x1080";
+const UNKNOWN_FOLDER_PATH = "/BingWallpapers/unknown";
+
 export interface BingWallpaperItem {
   market: string;
   startDate: string;
@@ -30,14 +36,14 @@ export function fetchBingWallpapers(market: string): BingWallpaperItem[] {
   }
 
   const archiveUrl =
-    "https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=" +
+    `${BING_ARCHIVE_BASE_URL}?format=js&idx=0&n=${BING_ARCHIVE_ENTRY_COUNT}&mkt=` +
     encodeURIComponent(market);
 
   const response = UrlFetchApp.fetch(archiveUrl, {
     muteHttpExceptions: true
   });
 
-  if (response.getResponseCode() !== 200) {
+  if (response.getResponseCode() !== HTTP_OK) {
     return [];
   }
 
@@ -47,16 +53,18 @@ export function fetchBingWallpapers(market: string): BingWallpaperItem[] {
 
   for (const image of images) {
     const normalized = buildWallpaperItem(market, image);
-    if (normalized) {
-      items.push(normalized);
+    if (!normalized) {
+      continue;
     }
+
+    items.push(normalized);
   }
 
   return items;
 }
 
 function buildWallpaperItem(market: string, image: BingArchiveImage): BingWallpaperItem | null {
-  if (!image || !image.startdate) {
+  if (!image?.startdate) {
     return null;
   }
 
@@ -93,7 +101,7 @@ function selectPreferredImageUrl(image: BingArchiveImage): string {
   }
 
   for (const candidateUrl of candidates) {
-    if (/\.jpe?g(\?|$|&)/i.test(candidateUrl) && isUrlReachable(candidateUrl)) {
+    if (isJpegUrl(candidateUrl) && isUrlReachable(candidateUrl)) {
       return candidateUrl;
     }
   }
@@ -106,24 +114,36 @@ function buildImageUrlCandidates(image: BingArchiveImage): string[] {
 
   if (image.urlbase) {
     const base = normalizeBingUrl(image.urlbase);
-    candidates.push(`${base}_1920x1080.jpg`);
+    candidates.push(`${base}_${DEFAULT_WALLPAPER_RESOLUTION}.jpg`);
   }
 
-  if (image.url) {
-    const resolvedUrl = normalizeBingUrl(image.url);
-    if (!candidates.includes(resolvedUrl)) {
-      candidates.push(resolvedUrl);
-    }
+  if (!image.url) {
+    return candidates;
+  }
 
-    if (/\.webp(\?|$|&)/i.test(resolvedUrl)) {
-      const jpgFallback = resolvedUrl.replace(/\.webp(\?|$|&)/i, ".jpg$1");
-      if (!candidates.includes(jpgFallback)) {
-        candidates.unshift(jpgFallback);
-      }
-    }
+  const resolvedUrl = normalizeBingUrl(image.url);
+  if (!candidates.includes(resolvedUrl)) {
+    candidates.push(resolvedUrl);
+  }
+
+  if (!isWebpUrl(resolvedUrl)) {
+    return candidates;
+  }
+
+  const jpgFallback = resolvedUrl.replace(/\.webp(\?|$|&)/i, ".jpg$1");
+  if (!candidates.includes(jpgFallback)) {
+    candidates.unshift(jpgFallback);
   }
 
   return candidates;
+}
+
+function isJpegUrl(url: string): boolean {
+  return /\.jpe?g(\?|$|&)/i.test(url);
+}
+
+function isWebpUrl(url: string): boolean {
+  return /\.webp(\?|$|&)/i.test(url);
 }
 
 function isUrlReachable(url: string): boolean {
@@ -136,7 +156,7 @@ function isUrlReachable(url: string): boolean {
     muteHttpExceptions: true
   });
 
-  return response.getResponseCode() === 200;
+  return response.getResponseCode() === HTTP_OK;
 }
 
 function normalizeBingUrl(rawUrl: string): string {
@@ -152,21 +172,23 @@ function normalizeBingUrl(rawUrl: string): string {
     return `https:${rawUrl}`;
   }
 
-  return `https://www.bing.com${rawUrl.startsWith("/") ? "" : "/"}${rawUrl}`;
+  const leadingSlash = rawUrl.startsWith("/") ? "" : "/";
+  return `https://www.bing.com${leadingSlash}${rawUrl}`;
 }
 
 function extractBingFileName(imageUrl: string): string {
   const idMatch = imageUrl.match(/[?&]id=([^&]+)/i);
   const rawName = idMatch
     ? decodeURIComponent(idMatch[1])
-    : (imageUrl.split("/").pop() || "").split("?")[0];
+    : (imageUrl.split("/").pop() ?? "").split("?")[0];
 
   const extMatch = rawName.match(/\.(jpe?g|webp)$/i);
   if (!rawName || !extMatch || extMatch.index === undefined) {
     return "";
   }
 
-  const ext = extMatch[1].toLowerCase() === "jpeg" ? "jpg" : extMatch[1].toLowerCase();
+  const rawExt = extMatch[1].toLowerCase();
+  const ext = rawExt === "jpeg" ? "jpg" : rawExt;
   const stem = rawName.slice(0, extMatch.index);
 
   return `${stem}.${ext}`;
@@ -175,7 +197,7 @@ function extractBingFileName(imageUrl: string): string {
 function buildMonthlyFolderPath(startDate: string): string {
   const match = String(startDate).match(/^(\d{4})(\d{2})\d{2}$/);
   if (!match) {
-    return "/BingWallpapers/unknown";
+    return UNKNOWN_FOLDER_PATH;
   }
 
   return `/BingWallpapers/${match[1]}/${match[2]}`;
