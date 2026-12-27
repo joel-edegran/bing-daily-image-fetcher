@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "esbuild src/entry.ts --bundle --format=iife --global-name=AppBundle --outfile=dist/Code.gs && node -e \"require('fs').copyFileSync('appsscript.json','dist/appsscript.json')\"",
+    "build": "esbuild src/entry.ts --bundle --format=iife --global-name=AppBundle --footer:js=\"function runBingWallpaperSync(){return AppBundle.runBingWallpaperSync();}\" --outfile=dist/Code.gs && node -e \"require('fs').copyFileSync('appsscript.json','dist/appsscript.json')\"",
     "login": "clasp login",
     "status": "clasp status",
     "push": "pnpm run build && clasp push",

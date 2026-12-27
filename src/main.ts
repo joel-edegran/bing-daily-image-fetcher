@@ -1,3 +1,11 @@
+import { type BingWallpaperItem, fetchBingWallpapers } from "./bingClient";
+import {
+  buildMetadataJsonPayload,
+  downloadImageBytes,
+  getDropboxAccessToken,
+  uploadBytesToDropbox
+} from "./dropboxClient";
+
 const BING_MARKETS = [
   "sv-SE",
   "en-US",
@@ -20,26 +28,10 @@ export interface SyncSummary {
   errors: number;
 }
 
-interface WallpaperItem {
-  market?: string;
-  fileName?: string;
-  imageUrl?: string;
-  imagePath?: string;
-  metadataPath?: string;
-  baseName?: string;
-  startDate?: string;
-  [key: string]: unknown;
-}
-
-interface EnrichedWallpaperItem extends WallpaperItem {
+interface EnrichedWallpaperItem extends BingWallpaperItem {
   imageId: string;
   isoWeek: string;
-  baseName: string;
-  fileName: string;
   metadataFileName: string;
-  folderPath: string;
-  imagePath: string;
-  metadataPath: string;
 }
 
 interface ProcessResult {
@@ -58,18 +50,6 @@ interface DropboxListResponse {
   has_more?: boolean;
   cursor?: string;
 }
-
-declare function getDropboxAccessToken(): string;
-declare function fetchBingWallpapers(market: string): WallpaperItem[];
-declare function downloadImageBytes(
-  imageUrl: string | undefined
-): GoogleAppsScript.Base.Blob | string | number[] | GoogleAppsScript.Byte[];
-declare function uploadBytesToDropbox(
-  path: string,
-  payload: unknown,
-  accessToken: string
-): void;
-declare function buildMetadataJsonPayload(item: EnrichedWallpaperItem): string;
 
 /**
  * Entry point for scheduled or manual execution. Collects unique Bing
@@ -93,7 +73,7 @@ export function runBingWallpaperSync(): SyncSummary {
   for (const market of BING_MARKETS) {
     summary.marketsProcessed += 1;
 
-    let wallpapers: WallpaperItem[] = [];
+    let wallpapers: BingWallpaperItem[] = [];
     try {
       wallpapers = fetchBingWallpapers(market);
     } catch (error) {
@@ -262,7 +242,7 @@ function collectFileNamesFromEntries(
 }
 
 function enrichWallpaperIdentity(
-  wallpaperItem: WallpaperItem,
+  wallpaperItem: BingWallpaperItem,
   baseFolder: string
 ): EnrichedWallpaperItem {
   const cleanBase = String(baseFolder || DEFAULT_DROPBOX_BASE_FOLDER).replace(/\/+$/, "");
@@ -330,7 +310,7 @@ function computeIsoWeek(startDateStr?: string): string {
   return `${weekYear}-W${String(weekNo).padStart(2, "0")}`;
 }
 
-function extractYearMonthPath(wallpaperItem: WallpaperItem): string {
+function extractYearMonthPath(wallpaperItem: BingWallpaperItem): string {
   const sourcePath = wallpaperItem.imagePath || wallpaperItem.metadataPath || "";
   const match = sourcePath.match(/\/(\d{4})\/(\d{2})\//);
   if (match) {
@@ -349,7 +329,7 @@ function extractYearMonthPath(wallpaperItem: WallpaperItem): string {
 }
 
 function resolveBaseName(
-  wallpaperItem: WallpaperItem,
+  wallpaperItem: BingWallpaperItem,
   sourceText: string,
   imageId: string
 ): string {

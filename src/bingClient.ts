@@ -1,10 +1,30 @@
+export interface BingWallpaperItem {
+  market: string;
+  startDate: string;
+  fileName: string;
+  baseName: string;
+  folderPath: string;
+  imagePath: string;
+  metadataPath: string;
+  imageUrl: string;
+  metadata: Record<string, unknown>;
+}
+
+interface BingArchiveImage {
+  startdate?: string;
+  url?: string;
+  urlbase?: string;
+  [key: string]: unknown;
+}
+
+interface BingArchiveResponse {
+  images?: BingArchiveImage[];
+}
+
 /**
  * Fetches wallpaper entries for a given Bing market from HPImageArchive.aspx.
- *
- * @param {string} market Market locale code (for example, "sv-SE" or "en-US").
- * @return {Array<Object>}
  */
-function fetchBingWallpapers(market) {
+export function fetchBingWallpapers(market: string): BingWallpaperItem[] {
   if (!market) {
     return [];
   }
@@ -21,9 +41,9 @@ function fetchBingWallpapers(market) {
     return [];
   }
 
-  const payload = JSON.parse(response.getContentText());
+  const payload = JSON.parse(response.getContentText()) as BingArchiveResponse;
   const images = Array.isArray(payload.images) ? payload.images : [];
-  const items = [];
+  const items: BingWallpaperItem[] = [];
 
   for (const image of images) {
     const normalized = buildWallpaperItem(market, image);
@@ -35,15 +55,7 @@ function fetchBingWallpapers(market) {
   return items;
 }
 
-/**
- * Normalizes a raw Bing image entry into a structured wallpaper item,
- * preferring .jpg over .webp when available.
- *
- * @param {string} market
- * @param {Object} image
- * @return {Object|null}
- */
-function buildWallpaperItem(market, image) {
+function buildWallpaperItem(market: string, image: BingArchiveImage): BingWallpaperItem | null {
   if (!image || !image.startdate) {
     return null;
   }
@@ -62,25 +74,19 @@ function buildWallpaperItem(market, image) {
   const baseName = stripFileExtension(fileName);
 
   return {
-    market: market,
+    market,
     startDate: image.startdate,
-    fileName: fileName,
-    baseName: baseName,
-    folderPath: folderPath,
+    fileName,
+    baseName,
+    folderPath,
     imagePath: `${folderPath}/${fileName}`,
     metadataPath: `${folderPath}/${baseName}.json`,
-    imageUrl: imageUrl,
+    imageUrl,
     metadata: image
   };
 }
 
-/**
- * Selects the preferred image URL, prioritizing .jpg over .webp.
- *
- * @param {Object} image
- * @return {string}
- */
-function selectPreferredImageUrl(image) {
+function selectPreferredImageUrl(image: BingArchiveImage): string {
   const candidates = buildImageUrlCandidates(image);
   if (candidates.length === 0) {
     return "";
@@ -95,14 +101,8 @@ function selectPreferredImageUrl(image) {
   return candidates[0];
 }
 
-/**
- * Builds candidate image URLs ordered with .jpg before .webp.
- *
- * @param {Object} image
- * @return {Array<string>}
- */
-function buildImageUrlCandidates(image) {
-  const candidates = [];
+function buildImageUrlCandidates(image: BingArchiveImage): string[] {
+  const candidates: string[] = [];
 
   if (image.urlbase) {
     const base = normalizeBingUrl(image.urlbase);
@@ -126,13 +126,7 @@ function buildImageUrlCandidates(image) {
   return candidates;
 }
 
-/**
- * Checks whether a candidate image URL responds with HTTP 200.
- *
- * @param {string} url
- * @return {boolean}
- */
-function isUrlReachable(url) {
+function isUrlReachable(url: string): boolean {
   if (!url) {
     return false;
   }
@@ -145,13 +139,7 @@ function isUrlReachable(url) {
   return response.getResponseCode() === 200;
 }
 
-/**
- * Ensures a Bing relative or protocol-relative path has a full HTTPS origin.
- *
- * @param {string} rawUrl
- * @return {string}
- */
-function normalizeBingUrl(rawUrl) {
+function normalizeBingUrl(rawUrl: string): string {
   if (!rawUrl) {
     return "";
   }
@@ -167,38 +155,24 @@ function normalizeBingUrl(rawUrl) {
   return `https://www.bing.com${rawUrl.startsWith("/") ? "" : "/"}${rawUrl}`;
 }
 
-/**
- * Extracts a normalized filename with extension from a Bing image URL.
- *
- * @param {string} imageUrl
- * @return {string}
- */
-function extractBingFileName(imageUrl) {
+function extractBingFileName(imageUrl: string): string {
   const idMatch = imageUrl.match(/[?&]id=([^&]+)/i);
   const rawName = idMatch
     ? decodeURIComponent(idMatch[1])
-    : imageUrl.split("/").pop().split("?")[0];
+    : (imageUrl.split("/").pop() || "").split("?")[0];
 
   const extMatch = rawName.match(/\.(jpe?g|webp)$/i);
-  if (!rawName || !extMatch) {
+  if (!rawName || !extMatch || extMatch.index === undefined) {
     return "";
   }
 
-  const ext = extMatch[1].toLowerCase() === "jpeg"
-    ? "jpg"
-    : extMatch[1].toLowerCase();
+  const ext = extMatch[1].toLowerCase() === "jpeg" ? "jpg" : extMatch[1].toLowerCase();
   const stem = rawName.slice(0, extMatch.index);
 
   return `${stem}.${ext}`;
 }
 
-/**
- * Builds the Dropbox folder path (/BingWallpapers/YYYY/MM) from YYYYMMDD.
- *
- * @param {string} startDate
- * @return {string}
- */
-function buildMonthlyFolderPath(startDate) {
+function buildMonthlyFolderPath(startDate: string): string {
   const match = String(startDate).match(/^(\d{4})(\d{2})\d{2}$/);
   if (!match) {
     return "/BingWallpapers/unknown";
@@ -207,12 +181,6 @@ function buildMonthlyFolderPath(startDate) {
   return `/BingWallpapers/${match[1]}/${match[2]}`;
 }
 
-/**
- * Removes the trailing file extension from a filename.
- *
- * @param {string} fileName
- * @return {string}
- */
-function stripFileExtension(fileName) {
+function stripFileExtension(fileName: string): string {
   return fileName.replace(/\.[^.]+$/, "");
 }

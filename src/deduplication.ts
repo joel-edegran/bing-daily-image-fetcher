@@ -1,11 +1,9 @@
+import { type BingWallpaperItem } from "./bingClient";
+
 /**
  * Checks whether a file already exists at the given Dropbox path.
- *
- * @param {string} filePath Full Dropbox path (for example, "/BingWallpapers/2026/12/OHR.Example_SV-SE1234_1920x1080.jpg").
- * @param {string} accessToken Valid Dropbox OAuth access token.
- * @return {boolean}
  */
-function dropboxFileExists(filePath, accessToken) {
+export function dropboxFileExists(filePath: string, accessToken: string): boolean {
   if (!filePath) {
     throw new Error("Dropbox file path is required for existence check.");
   }
@@ -48,12 +46,11 @@ function dropboxFileExists(filePath, accessToken) {
 /**
  * Determines whether a wallpaper entry should be skipped because its target
  * image file already exists in Dropbox.
- *
- * @param {Object} wallpaperItem Normalized wallpaper item from bingClient.gs.
- * @param {string} accessToken Valid Dropbox OAuth access token.
- * @return {boolean}
  */
-function isWallpaperAlreadyInDropbox(wallpaperItem, accessToken) {
+export function isWallpaperAlreadyInDropbox(
+  wallpaperItem: BingWallpaperItem,
+  accessToken: string
+): boolean {
   if (!wallpaperItem || !wallpaperItem.imagePath) {
     return false;
   }
