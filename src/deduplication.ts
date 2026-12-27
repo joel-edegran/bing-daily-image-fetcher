@@ -3,6 +3,13 @@ import { type BingWallpaperItem } from "./bingClient";
 const HTTP_OK = 200;
 const HTTP_CONFLICT = 409;
 const DROPBOX_METADATA_URL = "https://api.dropboxapi.com/2/files/get_metadata";
+const DROPBOX_NOT_FOUND = "not_found";
+
+export interface SnapshotPresence {
+  imageExists: boolean;
+  metadataExists: boolean;
+  allExist: boolean;
+}
 
 /**
  * Checks whether a file already exists at the given Dropbox path.
@@ -36,7 +43,7 @@ export function dropboxFileExists(filePath: string, accessToken: string): boolea
   }
 
   const bodyText = response.getContentText();
-  if (statusCode === HTTP_CONFLICT && bodyText.includes("not_found")) {
+  if (statusCode === HTTP_CONFLICT && bodyText.includes(DROPBOX_NOT_FOUND)) {
     return false;
   }
 
@@ -58,4 +65,22 @@ export function isWallpaperAlreadyInDropbox(
   }
 
   return dropboxFileExists(wallpaperItem.imagePath, accessToken);
+}
+
+/**
+ * Evaluates image and metadata presence against a pre-fetched folder snapshot.
+ */
+export function inspectSnapshotPresence(
+  existingFiles: ReadonlySet<string>,
+  fileName: string,
+  metadataFileName: string
+): SnapshotPresence {
+  const imageExists = existingFiles.has(fileName);
+  const metadataExists = existingFiles.has(metadataFileName);
+
+  return {
+    imageExists,
+    metadataExists,
+    allExist: imageExists && metadataExists
+  };
 }

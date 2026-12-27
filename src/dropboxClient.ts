@@ -2,6 +2,10 @@ const HTTP_OK = 200;
 const HTTP_CONFLICT = 409;
 const DROPBOX_TOKEN_URL = "https://api.dropboxapi.com/oauth2/token";
 const DROPBOX_UPLOAD_URL = "https://content.dropboxapi.com/2/files/upload";
+const DROPBOX_LIST_FOLDER_URL = "https://api.dropboxapi.com/2/files/list_folder";
+const DROPBOX_LIST_FOLDER_CONTINUE_URL = "https://api.dropboxapi.com/2/files/list_folder/continue";
+const DROPBOX_PATH_NOT_FOUND = "path/not_found";
+const DROPBOX_UPLOAD_CONFLICT = "conflict";
 
 export interface WallpaperMetadataPayload {
   market?: string;
@@ -12,6 +16,17 @@ export interface WallpaperMetadataPayload {
   metadataPath?: string;
   imageUrl?: string;
   metadata?: Record<string, unknown>;
+}
+
+interface DropboxListEntry {
+  [".tag"]?: string;
+  name?: string;
+}
+
+interface DropboxListResponse {
+  entries?: DropboxListEntry[];
+  has_more?: boolean;
+  cursor?: string;
 }
 
 /**
@@ -117,13 +132,77 @@ export function uploadBytesToDropbox(
   }
 
   const responseText = response.getContentText();
-  if (statusCode === HTTP_CONFLICT && responseText.includes("conflict")) {
+  if (statusCode === HTTP_CONFLICT && responseText.includes(DROPBOX_UPLOAD_CONFLICT)) {
     return;
   }
 
   throw new Error(
     `Dropbox upload failed for "${dropboxPath}" with HTTP ${statusCode}: ${responseText}`
   );
+}
+
+/**
+ * Lists all file names directly inside a Dropbox folder, exhausting cursor pagination.
+ */
+export function listDropboxFolderFileNames(folderPath: string, accessToken: string): string[] {
+  const fileNames: string[] = [];
+
+  let response = UrlFetchApp.fetch(DROPBOX_LIST_FOLDER_URL, {
+    method: "post",
+    contentType: "application/json",
+    headers: {
+      Authorization: `Bearer ${accessToken}`
+    },
+    payload: JSON.stringify({
+      path: folderPath,
+      recursive: false
+    }),
+    muteHttpExceptions: true
+  });
+
+  let statusCode = response.getResponseCode();
+  let responseText = response.getContentText();
+
+  if (statusCode === HTTP_CONFLICT && responseText.includes(DROPBOX_PATH_NOT_FOUND)) {
+    return fileNames;
+  }
+
+  if (statusCode !== HTTP_OK) {
+    throw new Error(
+      `Dropbox list_folder failed for "${folderPath}" with HTTP ${statusCode}: ${responseText}`
+    );
+  }
+
+  let listingData = JSON.parse(responseText) as DropboxListResponse;
+  collectFileNamesFromEntries(listingData.entries, fileNames);
+
+  while (listingData.has_more && listingData.cursor) {
+    response = UrlFetchApp.fetch(DROPBOX_LIST_FOLDER_CONTINUE_URL, {
+      method: "post",
+      contentType: "application/json",
+      headers: {
+        Authorization: `Bearer ${accessToken}`
+      },
+      payload: JSON.stringify({
+        cursor: listingData.cursor
+      }),
+      muteHttpExceptions: true
+    });
+
+    statusCode = response.getResponseCode();
+    responseText = response.getContentText();
+
+    if (statusCode !== HTTP_OK) {
+      throw new Error(
+        `Dropbox list_folder/continue failed for "${folderPath}" with HTTP ${statusCode}: ${responseText}`
+      );
+    }
+
+    listingData = JSON.parse(responseText) as DropboxListResponse;
+    collectFileNamesFromEntries(listingData.entries, fileNames);
+  }
+
+  return fileNames;
 }
 
 /**
@@ -142,4 +221,19 @@ export function buildMetadataJsonPayload(wallpaperItem: WallpaperMetadataPayload
   };
 
   return JSON.stringify(document, null, 2);
+}
+
+function collectFileNamesFromEntries(
+  entries: DropboxListEntry[] | undefined,
+  targetNames: string[]
+): void {
+  if (!Array.isArray(entries)) {
+    return;
+  }
+
+  for (const entry of entries) {
+    if (entry?.[".tag"] === "file" && entry.name) {
+      targetNames.push(entry.name);
+    }
+  }
 }

@@ -1,8 +1,10 @@
 import { type BingWallpaperItem, fetchBingWallpapers } from "./bingClient";
+import { inspectSnapshotPresence } from "./deduplication";
 import {
   buildMetadataJsonPayload,
   downloadImageBytes,
   getDropboxAccessToken,
+  listDropboxFolderFileNames,
   uploadBytesToDropbox
 } from "./dropboxClient";
 
@@ -18,6 +20,8 @@ const BING_MARKETS = [
 ] as const;
 
 const DEFAULT_DROPBOX_BASE_FOLDER = "/BingWallpapers";
+const MILLISECONDS_PER_DAY = 86400000;
+const DAYS_PER_ISO_WEEK = 7;
 
 export interface SyncSummary {
   marketsProcessed: number;
@@ -38,17 +42,6 @@ interface ProcessResult {
   imagesUploaded: number;
   metadataUploaded: number;
   skipped: boolean;
-}
-
-interface DropboxListEntry {
-  [".tag"]?: string;
-  name?: string;
-}
-
-interface DropboxListResponse {
-  entries?: DropboxListEntry[];
-  has_more?: boolean;
-  cursor?: string;
 }
 
 /**
@@ -166,81 +159,6 @@ function getDropboxBaseFolder(): string {
   return normalizedPath.replace(/\/+$/, "") || DEFAULT_DROPBOX_BASE_FOLDER;
 }
 
-function listDropboxFolderFileNames(folderPath: string, accessToken: string): string[] {
-  const fileNames: string[] = [];
-  let response = UrlFetchApp.fetch("https://api.dropboxapi.com/2/files/list_folder", {
-    method: "post",
-    contentType: "application/json",
-    headers: {
-      Authorization: `Bearer ${accessToken}`
-    },
-    payload: JSON.stringify({
-      path: folderPath,
-      recursive: false
-    }),
-    muteHttpExceptions: true
-  });
-
-  let statusCode = response.getResponseCode();
-  let responseText = response.getContentText();
-
-  if (statusCode === 409 && responseText.includes("path/not_found")) {
-    return fileNames;
-  }
-
-  if (statusCode !== 200) {
-    throw new Error(
-      `Dropbox list_folder failed for "${folderPath}" with HTTP ${statusCode}: ${responseText}`
-    );
-  }
-
-  let listingData = JSON.parse(responseText) as DropboxListResponse;
-  collectFileNamesFromEntries(listingData.entries, fileNames);
-
-  while (listingData.has_more && listingData.cursor) {
-    response = UrlFetchApp.fetch("https://api.dropboxapi.com/2/files/list_folder/continue", {
-      method: "post",
-      contentType: "application/json",
-      headers: {
-        Authorization: `Bearer ${accessToken}`
-      },
-      payload: JSON.stringify({
-        cursor: listingData.cursor
-      }),
-      muteHttpExceptions: true
-    });
-
-    statusCode = response.getResponseCode();
-    responseText = response.getContentText();
-
-    if (statusCode !== 200) {
-      throw new Error(
-        `Dropbox list_folder/continue failed for "${folderPath}" with HTTP ${statusCode}: ${responseText}`
-      );
-    }
-
-    listingData = JSON.parse(responseText) as DropboxListResponse;
-    collectFileNamesFromEntries(listingData.entries, fileNames);
-  }
-
-  return fileNames;
-}
-
-function collectFileNamesFromEntries(
-  entries: DropboxListEntry[] | undefined,
-  targetNames: string[]
-): void {
-  if (!Array.isArray(entries)) {
-    return;
-  }
-
-  for (const entry of entries) {
-    if (entry && entry[".tag"] === "file" && entry.name) {
-      targetNames.push(entry.name);
-    }
-  }
-}
-
 function enrichWallpaperIdentity(
   wallpaperItem: BingWallpaperItem,
   baseFolder: string
@@ -301,11 +219,14 @@ function computeIsoWeek(startDateStr?: string): string {
     dateObject = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   }
 
-  const dayNumber = dateObject.getUTCDay() || 7;
+  const dayNumber = dateObject.getUTCDay() || DAYS_PER_ISO_WEEK;
   dateObject.setUTCDate(dateObject.getUTCDate() + 4 - dayNumber);
   const weekYear = dateObject.getUTCFullYear();
   const yearStart = new Date(Date.UTC(weekYear, 0, 1));
-  const weekNumber = Math.ceil(((dateObject.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+  const weekNumber = Math.ceil(
+    ((dateObject.getTime() - yearStart.getTime()) / MILLISECONDS_PER_DAY + 1) /
+      DAYS_PER_ISO_WEEK
+  );
 
   return `${weekYear}-W${String(weekNumber).padStart(2, "0")}`;
 }
@@ -357,10 +278,9 @@ function processWallpaperItemWithSnapshot(
   accessToken: string
 ): ProcessResult {
   const metadataFileName = wallpaperItem.metadataFileName || `${wallpaperItem.baseName}.json`;
-  const imageExists = existingFiles.has(wallpaperItem.fileName);
-  const metadataExists = existingFiles.has(metadataFileName);
+  const presence = inspectSnapshotPresence(existingFiles, wallpaperItem.fileName, metadataFileName);
 
-  if (imageExists && metadataExists) {
+  if (presence.allExist) {
     return {
       imagesUploaded: 0,
       metadataUploaded: 0,
@@ -371,7 +291,7 @@ function processWallpaperItemWithSnapshot(
   let imagesUploaded = 0;
   let metadataUploaded = 0;
 
-  if (!imageExists) {
+  if (!presence.imageExists) {
     const imageBytes = downloadImageBytes(wallpaperItem.imageUrl);
     uploadBytesToDropbox(wallpaperItem.imagePath, imageBytes, accessToken);
     existingFiles.add(wallpaperItem.fileName);
@@ -379,7 +299,7 @@ function processWallpaperItemWithSnapshot(
     console.log(`Uploaded image: ${wallpaperItem.imagePath} (${wallpaperItem.market})`);
   }
 
-  if (!metadataExists) {
+  if (!presence.metadataExists) {
     const jsonPayload = buildMetadataJsonPayload(wallpaperItem);
     uploadBytesToDropbox(wallpaperItem.metadataPath, jsonPayload, accessToken);
     existingFiles.add(metadataFileName);
