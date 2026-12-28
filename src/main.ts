@@ -146,7 +146,7 @@ export function runBingWallpaperSyncWithIO(adapters: SyncIoAdapters): SyncSummar
       summary.duplicateMotifsFound += duplicates.length;
       for (const duplicate of duplicates) {
         console.warn(
-          `Duplicate ${duplicate.kind} motif in "${item.folderPath}" within 7d (${duplicate.motifId}, span=${duplicate.spanDays}d): ${duplicate.fileNames.join(", ")}`
+          `Duplicate ${duplicate.kind} motif in "${item.folderPath}" within 7d (${duplicate.motifId}, span=${duplicate.spanDays}d, keep=${duplicate.keep}, remove=${duplicate.removeCandidates.join(", ")}): ${duplicate.fileNames.join(", ")}`
         );
       }
     } catch (error) {

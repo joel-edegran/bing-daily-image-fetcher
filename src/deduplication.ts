@@ -31,6 +31,8 @@ export interface DuplicateMotifReport {
   kind: SnapshotAssetKind;
   motifId: string;
   fileNames: string[];
+  keep: string;
+  removeCandidates: string[];
   spanDays: number | null;
 }
 
@@ -157,10 +159,34 @@ export function findSnapshotDuplicateMotifs(
       continue;
     }
 
+    const orderedByAge = [...files].sort((a, b) => {
+      const aTime =
+        typeof a.modifiedAtMs === "number" && Number.isFinite(a.modifiedAtMs)
+          ? a.modifiedAtMs
+          : Number.POSITIVE_INFINITY;
+      const bTime =
+        typeof b.modifiedAtMs === "number" && Number.isFinite(b.modifiedAtMs)
+          ? b.modifiedAtMs
+          : Number.POSITIVE_INFINITY;
+
+      if (aTime !== bTime) {
+        return aTime - bTime;
+      }
+      return a.name.localeCompare(b.name);
+    });
+
+    const keep = orderedByAge[0].name;
+    const removeCandidates = orderedByAge
+      .slice(1)
+      .map((file) => file.name)
+      .sort();
+
     reports.push({
       kind,
       motifId,
       fileNames: files.map((file) => file.name).sort(),
+      keep,
+      removeCandidates,
       spanDays
     });
   }
