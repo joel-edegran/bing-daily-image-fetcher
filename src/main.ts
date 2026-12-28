@@ -8,6 +8,7 @@ import {
 import {
   type FolderSnapshotIndex,
   buildFolderSnapshotIndex,
+  findSnapshotDuplicateMotifs,
   inspectSnapshotPresence,
   recordSnapshotFile
 } from "./deduplication";
@@ -39,6 +40,7 @@ export interface SyncSummary {
   imagesUploaded: number;
   metadataUploaded: number;
   skipped: number;
+  duplicateMotifsFound: number;
   errors: number;
 }
 
@@ -88,6 +90,7 @@ export function runBingWallpaperSyncWithIO(adapters: SyncIoAdapters): SyncSummar
     imagesUploaded: 0,
     metadataUploaded: 0,
     skipped: 0,
+    duplicateMotifsFound: 0,
     errors: 0
   };
 
@@ -136,7 +139,16 @@ export function runBingWallpaperSyncWithIO(adapters: SyncIoAdapters): SyncSummar
 
     try {
       const fileNames = listDropboxFolderFileNames(item.folderPath, accessToken);
-      folderSnapshots.set(item.folderPath, buildFolderSnapshotIndex(fileNames));
+      const snapshot = buildFolderSnapshotIndex(fileNames);
+      folderSnapshots.set(item.folderPath, snapshot);
+
+      const duplicates = findSnapshotDuplicateMotifs(snapshot);
+      summary.duplicateMotifsFound += duplicates.length;
+      for (const duplicate of duplicates) {
+        console.warn(
+          `Duplicate ${duplicate.kind} motif in "${item.folderPath}" within 7d (${duplicate.motifId}, span=${duplicate.spanDays}d): ${duplicate.fileNames.join(", ")}`
+        );
+      }
     } catch (error) {
       summary.errors += 1;
       folderSnapshots.set(item.folderPath, null);

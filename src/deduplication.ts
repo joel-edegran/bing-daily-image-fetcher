@@ -4,6 +4,11 @@ const HTTP_OK = 200;
 const HTTP_CONFLICT = 409;
 const DROPBOX_METADATA_URL = "https://api.dropboxapi.com/2/files/get_metadata";
 const DROPBOX_NOT_FOUND = "not_found";
+const MILLISECONDS_PER_DAY = 86_400_000;
+const DUPLICATE_WINDOW_DAYS = 7;
+const DUPLICATE_WINDOW_MS = DUPLICATE_WINDOW_DAYS * MILLISECONDS_PER_DAY;
+
+export type SnapshotAssetKind = "image" | "metadata";
 
 export interface SnapshotPresence {
   imageExists: boolean;
@@ -11,9 +16,22 @@ export interface SnapshotPresence {
   allExist: boolean;
 }
 
+export interface SnapshotFileEntry {
+  name: string;
+  modifiedAtMs?: number;
+}
+
 export interface FolderSnapshotIndex {
   fileNames: Set<string>;
   motifIds: Set<string>;
+  entriesByKindAndMotif: Map<string, SnapshotFileEntry[]>;
+}
+
+export interface DuplicateMotifReport {
+  kind: SnapshotAssetKind;
+  motifId: string;
+  fileNames: string[];
+  spanDays: number | null;
 }
 
 /**
@@ -73,28 +91,83 @@ export function isWallpaperAlreadyInDropbox(
 }
 
 /**
- * Builds a folder snapshot index containing both exact file names and normalized motif IDs.
+ * Builds a folder snapshot index from file names or metadata entries.
  */
-export function buildFolderSnapshotIndex(fileNames: Iterable<string>): FolderSnapshotIndex {
+export function buildFolderSnapshotIndex(
+  entries: Iterable<string | SnapshotFileEntry>
+): FolderSnapshotIndex {
   const nameSet = new Set<string>();
   const motifSet = new Set<string>();
+  const entriesByKindAndMotif = new Map<string, SnapshotFileEntry[]>();
 
-  for (const fileName of fileNames) {
-    if (!fileName) {
+  for (const entry of entries) {
+    const normalized = normalizeSnapshotEntry(entry);
+    if (!normalized) {
       continue;
     }
 
-    nameSet.add(fileName);
-    const motifId = extractWallpaperMotifId(fileName);
-    if (motifId) {
-      motifSet.add(motifId);
+    nameSet.add(normalized.name);
+    const motifId = extractWallpaperMotifId(normalized.name);
+    const kind = classifySnapshotAssetKind(normalized.name);
+    if (!motifId || !kind) {
+      continue;
     }
+
+    motifSet.add(motifId);
+    const key = buildKindMotifKey(kind, motifId);
+    const bucket = entriesByKindAndMotif.get(key) ?? [];
+    bucket.push(normalized);
+    entriesByKindAndMotif.set(key, bucket);
   }
 
   return {
     fileNames: nameSet,
-    motifIds: motifSet
+    motifIds: motifSet,
+    entriesByKindAndMotif
   };
+}
+
+/**
+ * Finds image and metadata motif duplicates whose distinct files fall within the 1-week window.
+ */
+export function findSnapshotDuplicateMotifs(
+  snapshot: FolderSnapshotIndex,
+  windowMs: number = DUPLICATE_WINDOW_MS
+): DuplicateMotifReport[] {
+  const reports: DuplicateMotifReport[] = [];
+
+  for (const [key, bucket] of snapshot.entriesByKindAndMotif.entries()) {
+    const uniqueByName = new Map<string, SnapshotFileEntry>();
+    for (const item of bucket) {
+      const existing = uniqueByName.get(item.name);
+      if (!existing || (item.modifiedAtMs ?? 0) > (existing.modifiedAtMs ?? 0)) {
+        uniqueByName.set(item.name, item);
+      }
+    }
+
+    const files = [...uniqueByName.values()];
+    if (files.length < 2) {
+      continue;
+    }
+
+    const [kindRaw, motifId] = splitKindMotifKey(key);
+    const kind = kindRaw as SnapshotAssetKind;
+    const spanDays = computeMaxPairwiseSpanDays(files, windowMs);
+    if (spanDays === null) {
+      continue;
+    }
+
+    reports.push({
+      kind,
+      motifId,
+      fileNames: files.map((file) => file.name).sort(),
+      spanDays
+    });
+  }
+
+  return reports.sort((a, b) =>
+    a.kind === b.kind ? a.motifId.localeCompare(b.motifId) : a.kind.localeCompare(b.kind)
+  );
 }
 
 /**
@@ -103,7 +176,8 @@ export function buildFolderSnapshotIndex(fileNames: Iterable<string>): FolderSna
 export function recordSnapshotFile(
   snapshot: FolderSnapshotIndex,
   fileName: string,
-  motifId?: string
+  motifId?: string,
+  modifiedAtMs: number = Date.now()
 ): void {
   if (!fileName) {
     return;
@@ -113,6 +187,18 @@ export function recordSnapshotFile(
   const resolvedMotifId = motifId || extractWallpaperMotifId(fileName);
   if (resolvedMotifId) {
     snapshot.motifIds.add(resolvedMotifId);
+  }
+
+  const kind = classifySnapshotAssetKind(fileName);
+  if (!resolvedMotifId || !kind) {
+    return;
+  }
+
+  const key = buildKindMotifKey(kind, resolvedMotifId);
+  const bucket = snapshot.entriesByKindAndMotif.get(key) ?? [];
+  if (!bucket.some((entry) => entry.name === fileName)) {
+    bucket.push({ name: fileName, modifiedAtMs });
+    snapshot.entriesByKindAndMotif.set(key, bucket);
   }
 }
 
@@ -138,4 +224,60 @@ export function inspectSnapshotPresence(
     metadataExists,
     allExist: imageExists && metadataExists
   };
+}
+
+function normalizeSnapshotEntry(entry: string | SnapshotFileEntry): SnapshotFileEntry | null {
+  if (typeof entry === "string") {
+    return entry ? { name: entry } : null;
+  }
+  return entry?.name ? entry : null;
+}
+
+function classifySnapshotAssetKind(fileName: string): SnapshotAssetKind | null {
+  if (/\.json$/i.test(fileName)) {
+    return "metadata";
+  }
+  if (/\.(jpg|jpeg|webp)$/i.test(fileName)) {
+    return "image";
+  }
+  return null;
+}
+
+function buildKindMotifKey(kind: SnapshotAssetKind, motifId: string): string {
+  return `${kind}:${motifId}`;
+}
+
+function splitKindMotifKey(key: string): [string, string] {
+  const separatorIndex = key.indexOf(":");
+  return [key.slice(0, separatorIndex), key.slice(separatorIndex + 1)];
+}
+
+function computeMaxPairwiseSpanDays(
+  files: SnapshotFileEntry[],
+  windowMs: number
+): number | null {
+  const timestamps = files
+    .map((file) => file.modifiedAtMs)
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+
+  // If Dropbox timestamps are unavailable in a caller snapshot, surface distinct motif variants.
+  if (timestamps.length < 2) {
+    return 0;
+  }
+
+  let minSpanMs = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < timestamps.length; i += 1) {
+    for (let j = i + 1; j < timestamps.length; j += 1) {
+      const diff = Math.abs(timestamps[i] - timestamps[j]);
+      if (diff < minSpanMs) {
+        minSpanMs = diff;
+      }
+    }
+  }
+
+  if (minSpanMs > windowMs) {
+    return null;
+  }
+
+  return Math.round((minSpanMs / MILLISECONDS_PER_DAY) * 10) / 10;
 }
