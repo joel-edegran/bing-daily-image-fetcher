@@ -5,7 +5,12 @@ import {
   fetchBingWallpapers,
   normalizeWallpaperPaths
 } from "./bingClient";
-import { inspectSnapshotPresence } from "./deduplication";
+import {
+  type FolderSnapshotIndex,
+  buildFolderSnapshotIndex,
+  inspectSnapshotPresence,
+  recordSnapshotFile
+} from "./deduplication";
 import {
   buildMetadataJsonPayload,
   downloadImageBytes,
@@ -123,7 +128,7 @@ export function runBingWallpaperSyncWithIO(adapters: SyncIoAdapters): SyncSummar
     }
   }
 
-  const folderSnapshots = new Map<string, Set<string> | null>();
+  const folderSnapshots = new Map<string, FolderSnapshotIndex | null>();
   for (const item of candidatesByMotif.values()) {
     if (folderSnapshots.has(item.folderPath)) {
       continue;
@@ -131,7 +136,7 @@ export function runBingWallpaperSyncWithIO(adapters: SyncIoAdapters): SyncSummar
 
     try {
       const fileNames = listDropboxFolderFileNames(item.folderPath, accessToken);
-      folderSnapshots.set(item.folderPath, new Set(fileNames));
+      folderSnapshots.set(item.folderPath, buildFolderSnapshotIndex(fileNames));
     } catch (error) {
       summary.errors += 1;
       folderSnapshots.set(item.folderPath, null);
@@ -142,13 +147,13 @@ export function runBingWallpaperSyncWithIO(adapters: SyncIoAdapters): SyncSummar
   }
 
   for (const item of candidatesByMotif.values()) {
-    const existingFiles = folderSnapshots.get(item.folderPath);
-    if (!existingFiles) {
+    const snapshot = folderSnapshots.get(item.folderPath);
+    if (!snapshot) {
       continue;
     }
 
     try {
-      const result = processWallpaperItemWithSnapshot(item, existingFiles, accessToken);
+      const result = processWallpaperItemWithSnapshot(item, snapshot, accessToken);
       summary.imagesUploaded += result.imagesUploaded;
       summary.metadataUploaded += result.metadataUploaded;
       if (result.skipped) {
@@ -216,11 +221,17 @@ function enrichWallpaperIdentity(
 
 function processWallpaperItemWithSnapshot(
   wallpaperItem: EnrichedWallpaperItem,
-  existingFiles: Set<string>,
+  snapshot: FolderSnapshotIndex,
   accessToken: string
 ): ProcessResult {
   const metadataFileName = wallpaperItem.metadataFileName || `${wallpaperItem.baseName}.json`;
-  const presence = inspectSnapshotPresence(existingFiles, wallpaperItem.fileName, metadataFileName);
+  const presence = inspectSnapshotPresence(
+    snapshot.fileNames,
+    wallpaperItem.fileName,
+    metadataFileName,
+    snapshot,
+    wallpaperItem.imageId
+  );
 
   if (presence.allExist) {
     return {
@@ -236,7 +247,7 @@ function processWallpaperItemWithSnapshot(
   if (!presence.imageExists) {
     const imageBytes = downloadImageBytes(wallpaperItem.imageUrl);
     uploadBytesToDropbox(wallpaperItem.imagePath, imageBytes, accessToken);
-    existingFiles.add(wallpaperItem.fileName);
+    recordSnapshotFile(snapshot, wallpaperItem.fileName, wallpaperItem.imageId);
     imagesUploaded = 1;
     console.log(`Uploaded image: ${wallpaperItem.imagePath} (${wallpaperItem.market})`);
   }
@@ -244,7 +255,7 @@ function processWallpaperItemWithSnapshot(
   if (!presence.metadataExists) {
     const jsonPayload = buildMetadataJsonPayload(wallpaperItem);
     uploadBytesToDropbox(wallpaperItem.metadataPath, jsonPayload, accessToken);
-    existingFiles.add(metadataFileName);
+    recordSnapshotFile(snapshot, metadataFileName, wallpaperItem.imageId);
     metadataUploaded = 1;
     console.log(`Uploaded metadata: ${wallpaperItem.metadataPath} (${wallpaperItem.market})`);
   }

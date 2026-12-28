@@ -1,4 +1,4 @@
-import { type BingWallpaperItem } from "./bingClient";
+import { type BingWallpaperItem, extractWallpaperMotifId } from "./bingClient";
 
 const HTTP_OK = 200;
 const HTTP_CONFLICT = 409;
@@ -9,6 +9,11 @@ export interface SnapshotPresence {
   imageExists: boolean;
   metadataExists: boolean;
   allExist: boolean;
+}
+
+export interface FolderSnapshotIndex {
+  fileNames: Set<string>;
+  motifIds: Set<string>;
 }
 
 /**
@@ -68,15 +73,65 @@ export function isWallpaperAlreadyInDropbox(
 }
 
 /**
+ * Builds a folder snapshot index containing both exact file names and normalized motif IDs.
+ */
+export function buildFolderSnapshotIndex(fileNames: Iterable<string>): FolderSnapshotIndex {
+  const nameSet = new Set<string>();
+  const motifSet = new Set<string>();
+
+  for (const fileName of fileNames) {
+    if (!fileName) {
+      continue;
+    }
+
+    nameSet.add(fileName);
+    const motifId = extractWallpaperMotifId(fileName);
+    if (motifId) {
+      motifSet.add(motifId);
+    }
+  }
+
+  return {
+    fileNames: nameSet,
+    motifIds: motifSet
+  };
+}
+
+/**
+ * Records an uploaded file and its motif ID in the folder snapshot index.
+ */
+export function recordSnapshotFile(
+  snapshot: FolderSnapshotIndex,
+  fileName: string,
+  motifId?: string
+): void {
+  if (!fileName) {
+    return;
+  }
+
+  snapshot.fileNames.add(fileName);
+  const resolvedMotifId = motifId || extractWallpaperMotifId(fileName);
+  if (resolvedMotifId) {
+    snapshot.motifIds.add(resolvedMotifId);
+  }
+}
+
+/**
  * Evaluates image and metadata presence against a pre-fetched folder snapshot.
  */
 export function inspectSnapshotPresence(
   existingFiles: ReadonlySet<string>,
   fileName: string,
-  metadataFileName: string
+  metadataFileName: string,
+  snapshot?: FolderSnapshotIndex,
+  motifId?: string
 ): SnapshotPresence {
-  const imageExists = existingFiles.has(fileName);
-  const metadataExists = existingFiles.has(metadataFileName);
+  const imageExists =
+    existingFiles.has(fileName) ||
+    Boolean(motifId && snapshot?.motifIds.has(motifId));
+  const metadataExists =
+    existingFiles.has(metadataFileName) ||
+    Boolean(motifId && snapshot?.motifIds.has(motifId));
 
   return {
     imageExists,
