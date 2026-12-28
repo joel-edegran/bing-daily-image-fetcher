@@ -18,9 +18,18 @@ export interface WallpaperMetadataPayload {
   metadata?: Record<string, unknown>;
 }
 
+export interface DropboxFolderFileEntry {
+  name: string;
+  clientModified?: string;
+  serverModified?: string;
+  modifiedAtMs?: number;
+}
+
 interface DropboxListEntry {
   [".tag"]?: string;
   name?: string;
+  client_modified?: string;
+  server_modified?: string;
 }
 
 interface DropboxListResponse {
@@ -142,10 +151,13 @@ export function uploadBytesToDropbox(
 }
 
 /**
- * Lists all file names directly inside a Dropbox folder, exhausting cursor pagination.
+ * Lists all file entries directly inside a Dropbox folder, exhausting cursor pagination.
  */
-export function listDropboxFolderFileNames(folderPath: string, accessToken: string): string[] {
-  const fileNames: string[] = [];
+export function listDropboxFolderEntries(
+  folderPath: string,
+  accessToken: string
+): DropboxFolderFileEntry[] {
+  const entries: DropboxFolderFileEntry[] = [];
 
   let response = UrlFetchApp.fetch(DROPBOX_LIST_FOLDER_URL, {
     method: "post",
@@ -164,7 +176,7 @@ export function listDropboxFolderFileNames(folderPath: string, accessToken: stri
   let responseText = response.getContentText();
 
   if (statusCode === HTTP_CONFLICT && responseText.includes(DROPBOX_PATH_NOT_FOUND)) {
-    return fileNames;
+    return entries;
   }
 
   if (statusCode !== HTTP_OK) {
@@ -174,7 +186,7 @@ export function listDropboxFolderFileNames(folderPath: string, accessToken: stri
   }
 
   let listingData = JSON.parse(responseText) as DropboxListResponse;
-  collectFileNamesFromEntries(listingData.entries, fileNames);
+  collectFileEntries(listingData.entries, entries);
 
   while (listingData.has_more && listingData.cursor) {
     response = UrlFetchApp.fetch(DROPBOX_LIST_FOLDER_CONTINUE_URL, {
@@ -199,10 +211,17 @@ export function listDropboxFolderFileNames(folderPath: string, accessToken: stri
     }
 
     listingData = JSON.parse(responseText) as DropboxListResponse;
-    collectFileNamesFromEntries(listingData.entries, fileNames);
+    collectFileEntries(listingData.entries, entries);
   }
 
-  return fileNames;
+  return entries;
+}
+
+/**
+ * Lists all file names directly inside a Dropbox folder, exhausting cursor pagination.
+ */
+export function listDropboxFolderFileNames(folderPath: string, accessToken: string): string[] {
+  return listDropboxFolderEntries(folderPath, accessToken).map((entry) => entry.name);
 }
 
 /**
@@ -223,17 +242,37 @@ export function buildMetadataJsonPayload(wallpaperItem: WallpaperMetadataPayload
   return JSON.stringify(document, null, 2);
 }
 
-function collectFileNamesFromEntries(
-  entries: DropboxListEntry[] | undefined,
-  targetNames: string[]
+function collectFileEntries(
+  rawEntries: DropboxListEntry[] | undefined,
+  targetEntries: DropboxFolderFileEntry[]
 ): void {
-  if (!Array.isArray(entries)) {
+  if (!Array.isArray(rawEntries)) {
     return;
   }
 
-  for (const entry of entries) {
-    if (entry?.[".tag"] === "file" && entry.name) {
-      targetNames.push(entry.name);
+  for (const entry of rawEntries) {
+    if (entry?.[".tag"] !== "file" || !entry.name) {
+      continue;
     }
+
+    const clientModified = entry.client_modified;
+    const serverModified = entry.server_modified;
+    const modifiedAtMs = parseTimestampMs(clientModified) ?? parseTimestampMs(serverModified);
+
+    targetEntries.push({
+      name: entry.name,
+      clientModified,
+      serverModified,
+      modifiedAtMs
+    });
   }
+}
+
+function parseTimestampMs(isoTimestamp: string | undefined): number | undefined {
+  if (!isoTimestamp) {
+    return undefined;
+  }
+
+  const parsed = Date.parse(isoTimestamp);
+  return Number.isFinite(parsed) ? parsed : undefined;
 }

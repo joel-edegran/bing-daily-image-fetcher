@@ -260,9 +260,8 @@ function computeMaxPairwiseSpanDays(
     .map((file) => file.modifiedAtMs)
     .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
 
-  // If Dropbox timestamps are unavailable in a caller snapshot, surface distinct motif variants.
   if (timestamps.length < 2) {
-    return 0;
+    return null;
   }
 
   let minSpanMs = Number.POSITIVE_INFINITY;

@@ -16,7 +16,7 @@ import {
   buildMetadataJsonPayload,
   downloadImageBytes,
   getDropboxAccessToken,
-  listDropboxFolderFileNames,
+  listDropboxFolderEntries,
   uploadBytesToDropbox
 } from "./dropboxClient";
 
@@ -138,8 +138,8 @@ export function runBingWallpaperSyncWithIO(adapters: SyncIoAdapters): SyncSummar
     }
 
     try {
-      const fileNames = listDropboxFolderFileNames(item.folderPath, accessToken);
-      const snapshot = buildFolderSnapshotIndex(fileNames);
+      const entries = listDropboxFolderEntries(item.folderPath, accessToken);
+      const snapshot = buildFolderSnapshotIndex(entries);
       folderSnapshots.set(item.folderPath, snapshot);
 
       const duplicates = findSnapshotDuplicateMotifs(snapshot);
